@@ -150,7 +150,11 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     @Inject(method = "showTab", at = @At("HEAD"))
     private void beforeShowTab(CreativeModeTab tab, CallbackInfo ci) {
         if (selectedTab instanceof CreativeMenuTab<?> oldTab) {
-            if (oldTab != tab) oldTab.remove();
+            if (oldTab != tab) {
+                oldTab.remove();
+                // Tell the server about the items the menu just returned to the inventory
+                if (this.minecraft.player != null) this.minecraft.player.inventoryMenu.broadcastChanges();
+            }
             if (this.originalSlots != null) {
                 this.menu.slots.clear();
                 this.menu.slots.addAll(this.originalSlots);
