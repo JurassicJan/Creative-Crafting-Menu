@@ -6,6 +6,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.components.inventory.SlotGroup;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 
 public class UiTest implements FabricClientGameTest {
     @Override
@@ -29,9 +32,15 @@ public class UiTest implements FabricClientGameTest {
             context.takeScreenshot("c_grid");
             clickSlot(context, 0, true, 1);    // result, shift
             state(context, "shift_result");
+            // carry a stack through every kind of tab switch
             clickTab(context, 0);
-            state(context, "left_crafting");
+            state(context, "to_anvil");
+            clickTab(context, 2);
+            state(context, "to_loom");
             clickTab(context, 3);
+            state(context, "to_smithing");
+            clickGui(context, "category");
+            state(context, "carry_category");
             clickGui(context, "inventory");
             state(context, "survival_tab");
             context.takeScreenshot("d_inventory");
@@ -68,13 +77,15 @@ public class UiTest implements FabricClientGameTest {
                     if (w.slot().hasItem() && screen.isInventoryOpen() == false && !isMenu()) { }
                     else if (w.slot().hasItem()) b.append(" [").append(w.getX()).append(",").append(w.getY()).append("]").append(w.slot().getItem());
             }
+            var server = client.getSingleplayerServer().getPlayerList().getPlayers().get(0).getInventory();
+            b.append(" server:");
+            for (int i = 0; i < 36; i++) if (!server.getItem(i).isEmpty()) b.append(" ").append(i).append("=").append(server.getItem(i));
             System.out.println(b);
         });
     }
 
     // menu tab: 0 = result, 1-9 = grid, 9+ = player inventory positions of the screen
     private static void clickSlot(ClientGameTestContext context, int which, boolean shift, int button) {
-        if (shift) context.getInput().holdShift();
         double[] pos = context.computeOnClient(client -> {
             int left = (client.getWindow().getGuiScaledWidth() - 195) / 2;
             int top = (client.getWindow().getGuiScaledHeight() - 166) / 2;
@@ -85,9 +96,14 @@ public class UiTest implements FabricClientGameTest {
         });
         context.getInput().setCursorPos(pos[0], pos[1]);
         context.waitTicks(2);
-        context.getInput().pressMouse(button);
+        if (shift) context.runOnClient(client -> {
+            var event = new MouseButtonEvent(pos[0] / client.getWindow().getGuiScale(), pos[1] / client.getWindow().getGuiScale(),
+                    new MouseButtonInfo(button, InputConstants.MOD_SHIFT));
+            client.gui.screen().mouseClicked(event, false);
+            client.gui.screen().mouseReleased(event);
+        });
+        else context.getInput().pressMouse(button);
         context.waitTicks(10);
-        if (shift) context.getInput().releaseShift();
     }
 
     private static void click(ClientGameTestContext context, double[] pos) {
