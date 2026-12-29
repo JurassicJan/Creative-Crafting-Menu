@@ -12,6 +12,8 @@ import dev.chililisoup.creativecraftingmenus.config.ModConfig;
 import dev.chililisoup.creativecraftingmenus.gui.CreativeMenuTab;
 import dev.chililisoup.creativecraftingmenus.gui.LoomMenuTab;
 import dev.chililisoup.creativecraftingmenus.gui.components.MenuTabButton;
+import net.minecraft.client.gui.components.tabs.Tab;
+import net.minecraft.client.gui.components.tabs.TabButton;
 import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.gui.components.tabs.TabNavigationBar;
 import dev.chililisoup.creativecraftingmenus.reg.CreativeMenuTabs;
@@ -98,14 +100,22 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         }
     }
 
-    // Menu tabs get their own buttons at the side instead of a place in the vanilla tab bars
+    // Menu tabs get their own buttons at the side instead of a place in the vanilla tab bars.
+    // Filtering here instead of CreativeModeTabs.tabs(), because Fabric API replaces that list.
     @WrapOperation(
             method = "init", at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/world/item/CreativeModeTabs;tabs()Ljava/util/List;"
+            target = "Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Builder;addTabToGroup(Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Align;Lnet/minecraft/client/gui/components/tabs/TabButton;Lnet/minecraft/client/gui/components/tabs/Tab;)Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Builder;"
     ))
-    private List<CreativeModeTab> hideMenuTabsFromTabBars(Operation<List<CreativeModeTab>> original) {
-        return original.call().stream().filter(tab -> !(tab instanceof CreativeMenuTab)).toList();
+    private TabNavigationBar.Builder hideMenuTabsFromTabBars(
+            TabNavigationBar.Builder builder,
+            TabNavigationBar.Align align,
+            TabButton button,
+            Tab adapter,
+            Operation<TabNavigationBar.Builder> original,
+            @Local CreativeModeTab tab
+    ) {
+        return tab instanceof CreativeMenuTab ? builder : original.call(builder, align, button, adapter);
     }
 
     @Inject(method = "init", at = @At("TAIL"))

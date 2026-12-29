@@ -346,7 +346,7 @@ public class AnvilMenuTab extends CreativeMenuTab<AnvilMenuTab.AnvilTabMenu> {
 
                 if (addDeleteHovered) return () -> instance.menu.removeEnchantment(enchant.getKey());
                 else if (levelHovered) return () -> {
-                    int change = (mouseButtonEvent.button() == 1 ? -1 : 1)
+                    int change = (mouseButtonEvent.isRightMouse() ? -1 : 1)
                             //? if >= 26.3
                             * -1
                             * (mouseButtonEvent.hasShiftDown() ? 10 : 1);
