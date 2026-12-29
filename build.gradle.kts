@@ -149,3 +149,12 @@ tasks {
         dependsOn("buildAndCollect")
     }
 }
+
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "ccm_test"
+        enableGameTests = false
+        eula = true
+    }
+}
