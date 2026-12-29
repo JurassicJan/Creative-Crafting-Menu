@@ -13,7 +13,7 @@ import dev.chililisoup.creativecraftingmenus.gui.CreativeMenuTab;
 import dev.chililisoup.creativecraftingmenus.gui.LoomMenuTab;
 import dev.chililisoup.creativecraftingmenus.gui.components.MenuTabButton;
 import net.minecraft.client.gui.components.tabs.Tab;
-import net.minecraft.client.gui.components.tabs.TabButton;
+import net.minecraft.client.gui.components.TabButton;
 import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.gui.components.tabs.TabNavigationBar;
 import dev.chililisoup.creativecraftingmenus.reg.CreativeMenuTabs;
@@ -105,7 +105,7 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     @WrapOperation(
             method = "init", at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Builder;addTabToGroup(Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Align;Lnet/minecraft/client/gui/components/tabs/TabButton;Lnet/minecraft/client/gui/components/tabs/Tab;)Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Builder;"
+            target = "Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Builder;addTabToGroup(Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Align;Lnet/minecraft/client/gui/components/TabButton;Lnet/minecraft/client/gui/components/tabs/Tab;)Lnet/minecraft/client/gui/components/tabs/TabNavigationBar$Builder;"
     ))
     private TabNavigationBar.Builder hideMenuTabsFromTabBars(
             TabNavigationBar.Builder builder,
