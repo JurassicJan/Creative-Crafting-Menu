@@ -64,4 +64,5 @@ accessible field net/minecraft/client/gui/screens/inventory/SmithingScreen ARMOR
 
 #? if >= 26.4 {
 accessible field net/minecraft/client/gui/components/AbstractWidget visible Z
+accessible field net/minecraft/client/gui/components/tabs/TabManager currentTab Lnet/minecraft/client/gui/components/tabs/Tab;
 #?}

@@ -3,7 +3,6 @@ package dev.chililisoup.creativecraftingmenus.mixin;
 import com.google.common.collect.ImmutableList;
 import com.llamalad7.mixinextras.expression.Definition;
 import com.llamalad7.mixinextras.expression.Expression;
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -12,6 +11,9 @@ import dev.chililisoup.creativecraftingmenus.CreativeCraftingMenus;
 import dev.chililisoup.creativecraftingmenus.config.ModConfig;
 import dev.chililisoup.creativecraftingmenus.gui.CreativeMenuTab;
 import dev.chililisoup.creativecraftingmenus.gui.LoomMenuTab;
+import dev.chililisoup.creativecraftingmenus.gui.components.MenuTabButton;
+import net.minecraft.client.gui.components.tabs.TabManager;
+import net.minecraft.client.gui.components.tabs.TabNavigationBar;
 import dev.chililisoup.creativecraftingmenus.reg.CreativeMenuTabs;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -27,7 +29,7 @@ import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -47,6 +49,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @SuppressWarnings({"NameDoesntMatchTargetClass", "LocalMayUseName"})
@@ -64,123 +67,145 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     }
 
     @Shadow @Final private static SimpleContainer CONTAINER;
-    @Shadow protected abstract void selectTab(CreativeModeTab tab);
-    @Shadow protected abstract boolean checkTabClicked(CreativeModeTab tab, double xm, double ym);
-    @Shadow protected abstract int getTabX(CreativeModeTab tab);
-    @Shadow protected abstract int getTabY(CreativeModeTab tab);
-    @Shadow public abstract boolean isInventoryOpen();
     @Shadow private static CreativeModeTab selectedTab;
-    @Shadow private CreativeInventoryListener listener;
+    @Shadow protected abstract void selectTab(CreativeModeTab tab);
+    @Shadow private void showTab(CreativeModeTab tab) {}
+    @Shadow protected abstract void updateSlotWidgets();
+    @Shadow public abstract boolean isInventoryOpen();
     @Shadow private EditBox searchBox;
     @Shadow private @Nullable List<Slot> originalSlots;
     @Shadow private @Nullable Slot destroyItemSlot;
+    @Shadow private boolean hasClickedOutside;
+    @Shadow private TabNavigationBar tabBarTop;
+    @Shadow private TabNavigationBar tabBarBottom;
+    @Shadow @Final private TabManager tabManager;
+
+    @Unique private final List<MenuTabButton> menuTabButtons = new ArrayList<>();
 
     @Unique
-    private void setImageHeight(int imageHeight) {
-        this.imageHeight = imageHeight;
+    private void setImageHeight(int height) {
+        if (this.imageHeight == height) return;
+        this.imageHeight = height;
         this.topPos = (this.height - this.imageHeight) / 2;
         if (this.searchBox != null) this.searchBox.setY(this.topPos + 6);
+        if (this.tabBarTop != null) {
+            this.tabBarTop.setY(this.topPos - 28);
+            this.tabBarTop.arrangeElements(this.width);
+        }
+        if (this.tabBarBottom != null) {
+            this.tabBarBottom.setY(this.topPos + this.imageHeight - 4);
+            this.tabBarBottom.arrangeElements(this.width);
+        }
+    }
+
+    // Menu tabs get their own buttons at the side instead of a place in the vanilla tab bars
+    @WrapOperation(
+            method = "init", at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/item/CreativeModeTabs;tabs()Ljava/util/List;"
+    ))
+    private List<CreativeModeTab> hideMenuTabsFromTabBars(Operation<List<CreativeModeTab>> original) {
+        return original.call().stream().filter(tab -> !(tab instanceof CreativeMenuTab)).toList();
+    }
+
+    @Inject(method = "init", at = @At("TAIL"))
+    private void addMenuTabButtons(CallbackInfo ci) {
+        this.menuTabButtons.clear();
+        if (this.minecraft.player == null || !this.minecraft.player.hasInfiniteMaterials()) return;
+
+        ModConfig config = ModConfig.HANDLER.instance();
+        List<CreativeMenuTab<?>> tabs = CreativeMenuTabs.MENU_TABS.stream().filter(CreativeMenuTab::shouldDisplay).toList();
+        int size = (tabs.size() - 1) * config.tabSpacingY + tabs.size() * 26;
+        int x = config.tabAlignment == ModConfig.Alignment.RIGHT ?
+                this.leftPos + this.imageWidth + config.tabSpacingX :
+                this.leftPos - config.tabSpacingX - 26;
+        int y = (this.height - size) / 2;
+
+        for (CreativeMenuTab<?> tab : tabs) {
+            MenuTabButton button = new MenuTabButton(x, y, tab, () -> selectedTab == tab, () -> this.selectTab(tab));
+            this.menuTabButtons.add(button);
+            this.addRenderableWidget(button);
+            y += 26 + config.tabSpacingY;
+        }
+    }
+
+    @Inject(method = "selectTab", at = @At("HEAD"), cancellable = true)
+    private void selectMenuTab(CreativeModeTab tab, CallbackInfo ci) {
+        if (!(tab instanceof CreativeMenuTab)) return;
+        this.showTab(tab);
+        ci.cancel();
+    }
+
+    @Inject(method = "showTab", at = @At("HEAD"))
+    private void beforeShowTab(CreativeModeTab tab, CallbackInfo ci) {
+        if (selectedTab instanceof CreativeMenuTab<?> oldTab) {
+            if (oldTab != tab) oldTab.remove();
+            if (this.originalSlots != null) {
+                this.menu.slots.clear();
+                this.menu.slots.addAll(this.originalSlots);
+                this.originalSlots = null;
+            }
+        }
+        // Menu tabs bypass the tab manager, so it must forget the previous tab to allow selecting it again
+        if (tab instanceof CreativeMenuTab) this.tabManager.currentTab = null;
+
+        this.setImageHeight(tab instanceof CreativeMenuTab ? 166 : 136);
+    }
+
+    @Inject(method = "showTab", at = @At("TAIL"))
+    private void afterShowTab(CreativeModeTab tab, CallbackInfo ci) {
+        if (this.minecraft.player == null) return;
+        AbstractContainerMenu invMenu = this.minecraft.player.inventoryMenu;
+
+        if (tab instanceof CreativeMenuTab<?> menuTab) {
+            menuTab.init(this, this.minecraft.player);
+            if (this.originalSlots == null) this.originalSlots = ImmutableList.copyOf(this.menu.slots);
+            this.menu.slots.clear();
+
+            for (int i = 9; i < 45; i++) {
+                this.addWrappedSlot(invMenu.slots.get(i), i, 9 + (i % 9) * 18, i >= 36 ? 142 : 66 + (i / 9) * 18);
+            }
+
+            this.destroyItemSlot = new Slot(CONTAINER, 0, 173, 142, Slot.Section.DESTROY_ITEM);
+            this.menu.slots.add(this.destroyItemSlot);
+
+            menuTab.getMenu().slots.forEach(slot -> this.addWrappedSlot(slot, slot.index, slot.x, slot.y));
+
+            this.updateSlotWidgets();
+            menuTab.subInit();
+        } else if (tab.getType() == CreativeModeTab.Type.INVENTORY && ModConfig.HANDLER.instance().inventoryCraftingGrid) {
+            this.addWrappedSlot(invMenu.slots.get(0), 0, 173, 20);
+            for (int i = 1; i < 5; i++) {
+                this.addWrappedSlot(invMenu.slots.get(i), i, 117 + ((i + 1) % 2) * 18, 10 + ((i - 1) / 2) * 18);
+            }
+            this.updateSlotWidgets();
+        }
     }
 
     @Unique
-    private void resetHeight() {
-        this.setImageHeight(136);
+    private void addWrappedSlot(Slot slot, int index, int x, int y) {
+        CreativeModeInventoryScreen.SlotWrapper wrapped = new CreativeModeInventoryScreen.SlotWrapper(slot, index, x, y);
+        wrapped.index = this.menu.slots.size();
+        this.menu.slots.add(wrapped);
     }
 
-    @Inject(
-            method = "init", at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/item/CreativeModeTabs;getDefaultTab()Lnet/minecraft/world/item/CreativeModeTab;",
-            ordinal = 0
+    @WrapOperation(
+            method = "showTab", at = @At(
+            value = "NEW",
+            target = "Lnet/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen$SlotWrapper;"
     ))
-    private void menuTabInit(CallbackInfo ci) {
-        if (selectedTab instanceof CreativeMenuTab<?> menuTab)
-            menuTab.init(this, this.minecraft.player);
+    private CreativeModeInventoryScreen.SlotWrapper moveSlots(Slot slot, int index, int x, int y, Operation<CreativeModeInventoryScreen.SlotWrapper> original) {
+        if (ModConfig.HANDLER.instance().inventoryCraftingGrid && ((index >= 5 && index < 9) || index == 45))
+            x -= 27;
+        return original.call(slot, index, x, y);
     }
 
-    @Inject(
-            method = "init", at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/inventory/InventoryMenu;removeSlotListener(Lnet/minecraft/world/inventory/ContainerListener;)V"
-    ))
-    private void menuTabSubInit(CallbackInfo ci) {
-        if (selectedTab instanceof CreativeMenuTab<?> menuTab)
-            menuTab.subInit();
-    }
-
-    @Inject(method = "selectTab", at = @At("HEAD"))
-    private void updateMenuTabs(CreativeModeTab tab, CallbackInfo ci) {
-        if (selectedTab == tab) return;
-        if (selectedTab instanceof CreativeMenuTab<?> oldTab)
-            oldTab.remove();
-        if (this.listener != null && tab instanceof CreativeMenuTab<?> newTab)
-            newTab.init(this, this.minecraft.player);
-    }
-
-    @Inject(method = "selectTab", at = @At("TAIL"))
-    private void makeAdjustments(CreativeModeTab tab, CallbackInfo ci) {
-        int targetHeight;
-        if (tab instanceof CreativeMenuTab<?> newTab && Minecraft.getInstance().gui.screen() == this) {
-            if (this.listener != null) newTab.subInit();
-            targetHeight = 166;
-        } else targetHeight = 136;
-
-        if (this.imageHeight != targetHeight) {
-            this.setImageHeight(targetHeight);
-            this.repositionElements();
+    @Inject(method = "hasClickedOutside", at = @At("RETURN"), cancellable = true)
+    private void menuTabButtonsAreInside(double mouseX, double mouseY, CallbackInfoReturnable<Boolean> cir) {
+        if (cir.getReturnValueZ() && this.menuTabButtons.stream().anyMatch(button -> button.isMouseOver(mouseX, mouseY))) {
+            this.hasClickedOutside = false;
+            cir.setReturnValue(false);
         }
-    }
-
-    @Inject(method = "removed", at = @At("TAIL"))
-    private void cleanup(CallbackInfo ci) {
-        this.resetHeight();
-    }
-
-    @Inject(method = "getTabX", at = @At("HEAD"), cancellable = true)
-    private void getMenuTabX(CreativeModeTab tab, CallbackInfoReturnable<Integer> cir) {
-        if (tab instanceof CreativeMenuTab) {
-            ModConfig config = ModConfig.HANDLER.instance();
-            cir.setReturnValue(config.tabAlignment == ModConfig.Alignment.RIGHT ?
-                    this.imageWidth + config.tabSpacingX :
-                    -config.tabSpacingX - 26
-            );
-        }
-    }
-
-    @Inject(method = "getTabY", at = @At("HEAD"), cancellable = true)
-    private void getMenuTabY(CreativeModeTab tab, CallbackInfoReturnable<Integer> cir) {
-        if (tab instanceof CreativeMenuTab) {
-            int tabSpacingY = ModConfig.HANDLER.instance().tabSpacingY;
-            // TODO: Filter once every time the config changes instead of every damn time this method is called
-            List<CreativeMenuTab<?>> filtered = CreativeMenuTabs.MENU_TABS.stream().filter(CreativeMenuTab::shouldDisplay).toList();
-            int count = filtered.size();
-            int index = filtered.indexOf(tab);
-            int size = (count - 1) * tabSpacingY + count * 26;
-            int top = (this.height - size) / 2;
-            cir.setReturnValue(top + index * (26 + tabSpacingY) - this.topPos);
-        }
-    }
-
-    @Inject(
-            method = "extractTabButton",
-            at = @At("HEAD"),
-            cancellable = true
-    )
-    private void renderMenuTabButton(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, CreativeModeTab tab, CallbackInfo ci) {
-        if (!(tab instanceof CreativeMenuTab)) return;
-
-        boolean selected = tab == selectedTab && Minecraft.getInstance().gui.screen() == this;
-        int x = this.getTabX(tab) + this.leftPos;
-        int y = this.getTabY(tab) + this.topPos;
-        Identifier sprite = selected ? SELECTED_MENU_TAB : UNSELECTED_MENU_TAB;
-
-        if (!selected && mouseX > x && mouseY > y && mouseX < x + 26 && mouseY < y + 26)
-            guiGraphics.requestCursor(CursorTypes.POINTING_HAND);
-
-        guiGraphics.blitSprite(GuiPipeline.TEXTURED, sprite, x, y, 26, 26);
-        guiGraphics.item(tab.getIconItem(), x + 5, y + 5);
-
-        ci.cancel();
     }
 
     @WrapOperation(
@@ -220,30 +245,6 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     }
     //~ !gui_extract_parameters
 
-    @Inject(method = "checkTabClicked", at = @At("HEAD"), cancellable = true)
-    private void checkMenuTabClicked(CreativeModeTab tab, double mouseX, double mouseY, CallbackInfoReturnable<Boolean> cir) {
-        if (tab instanceof CreativeMenuTab) {
-            int x = this.getTabX(tab);
-            int y = this.getTabY(tab);
-            cir.setReturnValue(mouseX >= x && mouseX <= x + 26 && mouseY >= y && mouseY <= y + 26);
-        }
-    }
-
-    @Inject(method = "checkTabHovering", at = @At("HEAD"), cancellable = true)
-    private void checkMenuTabHovering(
-            GuiGraphicsExtractor guiGraphics,
-            CreativeModeTab tab,
-            int mouseX,
-            int mouseY,
-            CallbackInfoReturnable<Boolean> cir
-    ) {
-        if (!(tab instanceof CreativeMenuTab)) return;
-        if (this.isHovering(this.getTabX(tab) + 3, this.getTabY(tab) + 3, 21, 21, mouseX, mouseY)) {
-            guiGraphics.setTooltipForNextFrame(this.font, tab.getDisplayName(), mouseX, mouseY);
-            cir.setReturnValue(true);
-        } else cir.setReturnValue(false);
-    }
-
     @WrapOperation(
             method = "slotClicked", at = @At(
             value = "INVOKE",
@@ -256,7 +257,7 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
             ContainerInput clickType,
             Player player,
             Operation<Void> original,
-            @Local(argsOnly = true) @Nullable Slot slot
+            @Local(ordinal = 0) Slot slot
     ) {
         if (!(selectedTab instanceof CreativeMenuTab<?> menuTab)) {
             original.call(instance, slotIndex, mouseButton, clickType, player);
@@ -305,36 +306,24 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     }
 
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
-    private static void menuTabMouseClicked(MouseButtonEvent mouseButtonEvent, boolean isDoubleClick, CallbackInfoReturnable<Boolean> cir) {
+    private void menuTabMouseClicked(MouseButtonEvent mouseButtonEvent, boolean isDoubleClick, CallbackInfoReturnable<Boolean> cir) {
+        for (MenuTabButton button : this.menuTabButtons) {
+            if (mouseButtonEvent.isLeftMouse() && button.isMouseOver(mouseButtonEvent.x(), mouseButtonEvent.y())) {
+                button.press();
+                cir.setReturnValue(true);
+                return;
+            }
+        }
         if (selectedTab instanceof CreativeMenuTab<?> menuTab && menuTab.mouseClicked(mouseButtonEvent))
             cir.setReturnValue(true);
     }
 
     @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true)
     private void menuTabMouseReleased(MouseButtonEvent mouseButtonEvent, CallbackInfoReturnable<Boolean> cir) {
-        if (selectedTab instanceof CreativeMenuTab<?> menuTab && menuTab.mouseReleased(mouseButtonEvent))
+        if (this.menuTabButtons.stream().anyMatch(button -> button.isMouseOver(mouseButtonEvent.x(), mouseButtonEvent.y())))
             cir.setReturnValue(true);
-    }
-
-    @Inject(
-            method = "mouseReleased", at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/item/CreativeModeTabs;tabs()Ljava/util/List;"),
-            cancellable = true
-    )
-    private void checkTabReleased(
-            MouseButtonEvent mouseButtonEvent,
-            CallbackInfoReturnable<Boolean> cir,
-            @Local(ordinal = 0) double x,
-            @Local(ordinal = 1) double y
-    ) {
-        for (CreativeMenuTab<?> menuTab : CreativeMenuTabs.MENU_TABS.stream().filter(CreativeMenuTab::shouldDisplay).toList()) {
-            if (this.checkTabClicked(menuTab, x, y)) {
-                this.selectTab(menuTab);
-                cir.setReturnValue(true);
-                return;
-            }
-        }
+        else if (selectedTab instanceof CreativeMenuTab<?> menuTab && menuTab.mouseReleased(mouseButtonEvent))
+            cir.setReturnValue(true);
     }
 
     @Inject(
@@ -348,97 +337,20 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
             cir.setReturnValue(true);
     }
 
-    @WrapOperation(
-            method = "mouseScrolled", at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/client/gui/screens/inventory/AbstractContainerScreen;mouseScrolled(DDDD)Z")
-    )
-    private boolean menuTabScrolled(
-            CreativeModeInventoryScreen instance,
-            double mouseX,
-            double mouseY,
-            double scrollX,
-            double scrollY,
-            Operation<Boolean> original
-    ) {
-        if (original.call(instance, mouseX, mouseY, scrollX, scrollY)) return true;
-        return selectedTab instanceof CreativeMenuTab<?> menuTab && menuTab.mouseScrolled(
-                mouseX,
-                mouseY,
-                scrollX,
-                scrollY
-        );
-    }
-
-    @Definition(id = "oldTab", local = @Local(type = CreativeModeTab.class, ordinal = 1))
-    @Definition(id = "getType", method = "Lnet/minecraft/world/item/CreativeModeTab;getType()Lnet/minecraft/world/item/CreativeModeTab$Type;")
-    @Definition(id = "INVENTORY", field = "Lnet/minecraft/world/item/CreativeModeTab$Type;INVENTORY:Lnet/minecraft/world/item/CreativeModeTab$Type;")
-    @Expression("oldTab.getType() == INVENTORY")
-    @ModifyExpressionValue(method = "selectTab", at = @At("MIXINEXTRAS:EXPRESSION"))
-    private boolean setupMenuTab(boolean original, @Local(ordinal = 1) CreativeModeTab oldTab) {
-        if (!(selectedTab instanceof CreativeMenuTab<?> menuTab))
-            return original || oldTab.getType() == CreativeModeTab.Type.CREATIVE_CRAFTING_MENUS_MENU;
-
-        if (this.minecraft.player == null) return false;
-        AbstractContainerMenu invMenu = this.minecraft.player.inventoryMenu;
-        if (this.originalSlots == null) this.originalSlots = ImmutableList.copyOf(this.menu.slots);
-        this.menu.slots.clear();
-
-        for (int i = 9; i < 45; i++) {
-            CreativeModeInventoryScreen.SlotWrapper wrapped = new CreativeModeInventoryScreen.SlotWrapper(
-                    invMenu.slots.get(i),
-                    i,
-                    9 + (i % 9) * 18,
-                    i >= 36 ? 142 : 66 + (i / 9) * 18
-            );
-            wrapped.index = this.menu.slots.size();
-            this.menu.slots.add(wrapped);
-        }
-
-        this.destroyItemSlot = new Slot(
-                CONTAINER, 0, 173, 142/*? if >= 26.4 {*/, Slot.Section.DESTROY_ITEM /*?}*/
-        );
-        this.menu.slots.add(this.destroyItemSlot);
-
-        menuTab.getMenu().slots.forEach(slot -> {
-            CreativeModeInventoryScreen.SlotWrapper wrapped =
-                    new CreativeModeInventoryScreen.SlotWrapper(slot, slot.index, slot.x, slot.y);
-            wrapped.index = this.menu.slots.size();
-            this.menu.slots.add(wrapped);
-        });
-
-        return false;
-    }
-
-    @WrapOperation(
-            method = "selectTab", at = @At(
-            value = "NEW",
-            target = "Lnet/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen$SlotWrapper;"
-    ))
-    private static CreativeModeInventoryScreen.SlotWrapper moveSlots(Slot slot, int index, int x, int y, Operation<CreativeModeInventoryScreen.SlotWrapper> original) {
-        if (ModConfig.HANDLER.instance().inventoryCraftingGrid) {
-            if (index == 0) {
-                x = 173;
-                y = 20;
-            } else if (index >= 1 && index < 5) {
-                x = 117 + ((index + 1) % 2) * 18;
-                y = 10 + ((index - 1) / 2) * 18;
-            } else if ((index >= 5 && index < 9) || index == 45)
-                x -= 27;
-        }
-
-        return original.call(slot, index, x, y);
+    @Inject(method = "mouseScrolled", at = @At("RETURN"), cancellable = true)
+    private void menuTabScrolled(double mouseX, double mouseY, double scrollX, double scrollY, CallbackInfoReturnable<Boolean> cir) {
+        if (!cir.getReturnValueZ() && selectedTab instanceof CreativeMenuTab<?> menuTab && menuTab.mouseScrolled(mouseX, mouseY, scrollX, scrollY))
+            cir.setReturnValue(true);
     }
 
     @WrapOperation(
             method = "extractBackground", at = @At(
-            target = "Lnet/minecraft/client/gui/screens/inventory/InventoryScreen;extractEntityInInventoryFollowsMouse(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIIIIFFFLnet/minecraft/world/entity/LivingEntity;)V",
-            value = "INVOKE"
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/screens/social/EntityPortraitWidget;extractEntityInInventoryFollowsMouse(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIIIFFLnet/minecraft/world/entity/Entity;)V"
     ))
-    private static void movePaperDoll(GuiGraphicsExtractor guiGraphics, int x1, int y1, int x2, int y2, int a, float b, float c, float d, LivingEntity livingEntity, Operation<Void> original) {
-        if (ModConfig.HANDLER.instance().inventoryCraftingGrid)
-            original.call(guiGraphics, x1 - 27, y1, x2 - 27, y2, a, b, c, d, livingEntity);
-        else original.call(guiGraphics, x1, y1, x2, y2, a, b, c, d, livingEntity);
+    private void movePaperDoll(GuiGraphicsExtractor guiGraphics, int x1, int y1, int x2, int y2, float a, float b, Entity entity, Operation<Void> original) {
+        int offset = ModConfig.HANDLER.instance().inventoryCraftingGrid ? 27 : 0;
+        original.call(guiGraphics, x1 - offset, y1, x2 - offset, y2, a, b, entity);
     }
 
     @WrapOperation(
@@ -461,17 +373,6 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
             target = "Lnet/minecraft/world/item/CreativeModeTab;getType()Lnet/minecraft/world/item/CreativeModeTab$Type;"
     ))
     private CreativeModeTab.Type wrapSlotClickedInventoryCheck(CreativeModeTab instance, Operation<CreativeModeTab.Type> original) {
-        CreativeModeTab.Type type = original.call(instance);
-        return type == CreativeModeTab.Type.CREATIVE_CRAFTING_MENUS_MENU ?
-                CreativeModeTab.Type.INVENTORY : type;
-    }
-
-    @WrapOperation(
-            method = "extractRenderState", at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/item/CreativeModeTab;getType()Lnet/minecraft/world/item/CreativeModeTab$Type;"
-    ))
-    private CreativeModeTab.Type wrapRenderInventoryCheck(CreativeModeTab instance, Operation<CreativeModeTab.Type> original) {
         CreativeModeTab.Type type = original.call(instance);
         return type == CreativeModeTab.Type.CREATIVE_CRAFTING_MENUS_MENU ?
                 CreativeModeTab.Type.INVENTORY : type;

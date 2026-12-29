@@ -30,10 +30,7 @@ plugins {
 stonecutter {
     create(rootProject) {
         versions(
-            "26.4",
-            "26.3",
-            "26.2",
-            "26.1"
+            "26.4"
         )
 
         vcsVersion = "26.4"
