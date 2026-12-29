@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.gui.components.inventory.SlotGroup;
 
 public class UiTest implements FabricClientGameTest {
     @Override
@@ -21,26 +22,72 @@ public class UiTest implements FabricClientGameTest {
                 clickTab(context, i);
                 context.takeScreenshot("b_tab" + i);
             }
-            // crafting tab: shift-click the logs into the grid
             clickTab(context, 1);
-            clickSlot(context, 9, 142);
-            context.takeScreenshot("c_craft");
+            state(context, "start");
+            clickSlot(context, 36, true, 1);   // hotbar 0, shift
+            state(context, "shift_logs");
+            context.takeScreenshot("c_grid");
+            clickSlot(context, 0, true, 1);    // result, shift
+            state(context, "shift_result");
             clickTab(context, 0);
+            state(context, "left_crafting");
             clickTab(context, 3);
             clickGui(context, "inventory");
+            state(context, "survival_tab");
             context.takeScreenshot("d_inventory");
-            clickTab(context, 2);
-            clickGui(context, "category");
-            context.takeScreenshot("e_category");
-            clickGui(context, "inventory");
             clickTab(context, 1);
-            context.takeScreenshot("f_again");
+            clickSlot(context, 9, false, 1);   // pick up first main inventory stack
+            state(context, "picked_up");
+            clickSlot(context, 1, false, 3);   // right click one into the grid
+            state(context, "placed_one");
+            context.takeScreenshot("e_one");
+            clickSlot(context, 9, false, 1);
+            state(context, "put_back");
+            clickGui(context, "category");
+            state(context, "category");
+            context.takeScreenshot("f_category");
+            clickTab(context, 1);
             context.getInput().pressKey(o -> o.keyInventory);
             context.waitTicks(10);
             context.getInput().pressKey(o -> o.keyInventory);
             context.waitTicks(10);
+            state(context, "reopen");
             context.takeScreenshot("g_reopen");
         }
+    }
+
+    private static void state(ClientGameTestContext context, String label) {
+        context.runOnClient(client -> {
+            StringBuilder b = new StringBuilder("STATE " + label + " inv:");
+            var inv = client.player.getInventory();
+            for (int i = 0; i < 36; i++) if (!inv.getItem(i).isEmpty()) b.append(" ").append(i).append("=").append(inv.getItem(i));
+            b.append(" carried=").append(client.player.inventoryMenu.getCarried());
+            if (client.gui.screen() instanceof CreativeModeInventoryScreen screen) {
+                b.append(" shown:");
+                for (var c : screen.children()) if (c instanceof SlotGroup g) for (var w : g.children())
+                    if (w.slot().hasItem() && screen.isInventoryOpen() == false && !isMenu()) { }
+                    else if (w.slot().hasItem()) b.append(" [").append(w.getX()).append(",").append(w.getY()).append("]").append(w.slot().getItem());
+            }
+            System.out.println(b);
+        });
+    }
+
+    // menu tab: 0 = result, 1-9 = grid, 9+ = player inventory positions of the screen
+    private static void clickSlot(ClientGameTestContext context, int which, boolean shift, int button) {
+        if (shift) context.getInput().holdShift();
+        double[] pos = context.computeOnClient(client -> {
+            int left = (client.getWindow().getGuiScaledWidth() - 195) / 2;
+            int top = (client.getWindow().getGuiScaledHeight() - 166) / 2;
+            int x = which == 0 ? 134 : which == 1 ? 40 : 9 + (which % 9) * 18;
+            int y = which == 0 ? 35 : which == 1 ? 17 : which >= 36 ? 142 : 66 + (which / 9) * 18;
+            double s = client.getWindow().getGuiScale();
+            return new double[]{(left + x + 8) * s, (top + y + 8) * s};
+        });
+        context.getInput().setCursorPos(pos[0], pos[1]);
+        context.waitTicks(2);
+        context.getInput().pressMouse(button);
+        context.waitTicks(10);
+        if (shift) context.getInput().releaseShift();
     }
 
     private static void click(ClientGameTestContext context, double[] pos) {
@@ -81,13 +128,13 @@ public class UiTest implements FabricClientGameTest {
             int x = inv ? left + 195 - 13 : left + 13;
             int y = inv ? top + h + 16 : top - 16;
             // a menu tab is taller than a vanilla tab
-            if (client.gui.screen().children().stream().anyMatch(c -> c instanceof MenuTabButton m && isMenu(client)))
+            if (client.gui.screen().children().stream().anyMatch(c -> c instanceof MenuTabButton m && isMenu()))
                 y = inv ? (client.getWindow().getGuiScaledHeight() + 166) / 2 + 16 : (client.getWindow().getGuiScaledHeight() - 166) / 2 - 16;
             return new double[]{x * s, y * s};
         }));
     }
 
-    private static boolean isMenu(net.minecraft.client.Minecraft client) {
+    private static boolean isMenu() {
         try {
             var f = CreativeModeInventoryScreen.class.getDeclaredField("selectedTab");
             f.setAccessible(true);
