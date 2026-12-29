@@ -83,6 +83,7 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     @Shadow @Final private TabManager tabManager;
 
     @Unique private final List<MenuTabButton> menuTabButtons = new ArrayList<>();
+    @Unique private boolean skipTabRelease = false;
 
     @Unique
     private void setImageHeight(int height) {
@@ -317,6 +318,17 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
 
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void menuTabMouseClicked(MouseButtonEvent mouseButtonEvent, boolean isDoubleClick, CallbackInfoReturnable<Boolean> cir) {
+        // Switching from a menu tab moves the tab bars, so the rest of this click must not be
+        // treated as a click outside the screen (which would throw away the carried stack)
+        this.skipTabRelease = false;
+        for (TabNavigationBar tabBar : List.of(this.tabBarTop, this.tabBarBottom)) {
+            if (mouseButtonEvent.isLeftMouse() && tabBar.isMouseOver(mouseButtonEvent.x(), mouseButtonEvent.y())) {
+                tabBar.mouseClicked(mouseButtonEvent, isDoubleClick);
+                this.skipTabRelease = true;
+                cir.setReturnValue(true);
+                return;
+            }
+        }
         for (MenuTabButton button : this.menuTabButtons) {
             if (mouseButtonEvent.isLeftMouse() && button.isMouseOver(mouseButtonEvent.x(), mouseButtonEvent.y())) {
                 button.press();
@@ -330,7 +342,10 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
 
     @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true)
     private void menuTabMouseReleased(MouseButtonEvent mouseButtonEvent, CallbackInfoReturnable<Boolean> cir) {
-        if (this.menuTabButtons.stream().anyMatch(button -> button.isMouseOver(mouseButtonEvent.x(), mouseButtonEvent.y())))
+        if (this.skipTabRelease) {
+            this.skipTabRelease = false;
+            cir.setReturnValue(true);
+        } else if (this.menuTabButtons.stream().anyMatch(button -> button.isMouseOver(mouseButtonEvent.x(), mouseButtonEvent.y())))
             cir.setReturnValue(true);
         else if (selectedTab instanceof CreativeMenuTab<?> menuTab && menuTab.mouseReleased(mouseButtonEvent))
             cir.setReturnValue(true);
