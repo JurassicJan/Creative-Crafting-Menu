@@ -46,7 +46,7 @@ public class UiTest implements FabricClientGameTest {
     private static void click(ClientGameTestContext context, double[] pos) {
         context.getInput().setCursorPos(pos[0], pos[1]);
         context.waitTicks(2);
-        context.getInput().pressMouse(0);
+        context.getInput().pressMouse(1);
         context.waitTicks(10);
     }
 
