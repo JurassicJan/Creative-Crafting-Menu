@@ -45,17 +45,27 @@ public class UiTest implements FabricClientGameTest {
             state(context, "survival_tab");
             context.takeScreenshot("d_inventory");
             clickTab(context, 1);
-            clickSlot(context, 9, false, 1);   // pick up first main inventory stack
-            state(context, "picked_up");
-            clickSlot(context, 1, false, 3);   // right click one into the grid
-            state(context, "placed_one");
-            context.takeScreenshot("e_one");
-            clickSlot(context, 9, false, 1);
-            state(context, "put_back");
+            clickSlot(context, 41, false, 1);
+            state(context, "A_picked_up");
+            clickTab(context, 0);
+            state(context, "B_anvil");
+            clickTab(context, 2);
+            state(context, "C_loom");
+            clickTab(context, 3);
+            state(context, "D_smithing");
             clickGui(context, "category");
-            state(context, "category");
-            context.takeScreenshot("f_category");
+            state(context, "E_category");
+            clickGui(context, "inventory");
+            state(context, "F_survival");
             clickTab(context, 1);
+            state(context, "G_crafting");
+            clickSlot(context, 1, false, 3);
+            state(context, "H_one_in_grid");
+            context.takeScreenshot("e_one");
+            clickSlot(context, 41, false, 1);
+            state(context, "I_put_back");
+            clickTab(context, 0);
+            state(context, "J_left_with_item_in_grid");
             context.getInput().pressKey(o -> o.keyInventory);
             context.waitTicks(10);
             context.getInput().pressKey(o -> o.keyInventory);
